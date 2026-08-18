@@ -31,5 +31,13 @@
 			<Key>NoFolderText</Key>
 			<Value>No folder was selected!</Value>
 		</Word>
+		<Word>
+			<Key>DirectoriesSkippedText</Key>
+			<Value>Directories skipped!</Value>
+		</Word>
+		<Word>
+			<Key>ErrorCaption</Key>
+			<Value>Error</Value>
+		</Word>
 	</Words>
 </Language>

@@ -25,9 +25,9 @@ public partial class Main : Form
     private readonly BackgroundWorker worker = new();
 
     /// <summary>
-    /// The files counter.
+    /// The file deleter.
     /// </summary>
-    private double filesCounter;
+    private readonly UnixFileDeleter fileDeleter = new();
 
     /// <summary>
     /// The language.
@@ -40,15 +40,6 @@ public partial class Main : Form
     public Main()
     {
         this.Initialize();
-    }
-
-    /// <summary>
-    /// Moves a file to the recycle bin.
-    /// </summary>
-    /// <param name="path">The path.</param>
-    private static void MoveFileToRecycleBin(string path)
-    {
-        FileSystem.DeleteFile(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
     }
 
     /// <summary>
@@ -98,9 +89,9 @@ public partial class Main : Form
     private void OnLanguageChanged(object sender, EventArgs e)
     {
         this.language = this.languageManager.GetCurrentLanguage();
-        this.buttonChooseDirectory.Text = this.language.GetWord("ChooseDirectory");
-        this.buttonStart.Text = this.language.GetWord("Start");
-        this.labelDirectory.Text = this.language.GetWord("Directory");
+        this.buttonChooseDirectory.Text = this.language.GetWord(LanguageKeys.ChooseDirectory);
+        this.buttonStart.Text = this.language.GetWord(LanguageKeys.Start);
+        this.labelDirectory.Text = this.language.GetWord(LanguageKeys.Directory);
     }
 
     /// <summary>
@@ -141,106 +132,53 @@ public partial class Main : Form
     {
         var directory = string.Empty;
         this.UiThreadInvoke(() => { directory = this.richTextBoxDirectory.Text; });
-        this.SearchDirectory(directory);
+        e.Result = this.fileDeleter.DeleteUnixFiles(directory);
     }
 
     /// <summary>
-    /// Searches the directory.
-    /// </summary>
-    /// <param name="directory">The directory.</param>
-    private void SearchDirectory(string directory)
-    {
-        try
-        {
-            this.SearchFilesAndDirectories(directory);
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(ex.Message + ex.StackTrace, ex.Message, MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
-    }
-
-    /// <summary>
-    /// Searches the files and directories in the directory.
-    /// </summary>
-    /// <param name="directory">The directory.</param>
-    private void SearchFilesAndDirectories(string directory)
-    {
-        this.DeleteFiles(directory);
-        this.SearchDirectories(directory);
-    }
-
-    /// <summary>
-    /// Deletes the files in the directory.
-    /// </summary>
-    /// <param name="directory">The directory.</param>
-    private void DeleteFiles(string directory)
-    {
-        foreach (var file in Directory.EnumerateFiles(directory))
-        {
-            try
-            {
-                this.CheckFileForDelete(file);
-            }
-            catch (Exception)
-            {
-                // ignored
-            }
-        }
-    }
-
-    /// <summary>
-    /// Searches the directory.
-    /// </summary>
-    /// <param name="directory">The directory.</param>
-    private void SearchDirectories(string directory)
-    {
-        foreach (var dir in Directory.EnumerateDirectories(directory))
-        {
-            try
-            {
-                this.SearchDirectory(dir);
-            }
-            catch (Exception)
-            {
-                // ignored
-            }
-        }
-    }
-
-    /// <summary>
-    /// Checks a file for deletion and deletes it if necessary.
-    /// </summary>
-    /// <param name="file">The file.</param>
-    private void CheckFileForDelete(string file)
-    {
-        var fileName = Path.GetFileName(file);
-
-        if (fileName != null && !fileName.StartsWith("."))
-        {
-            return;
-        }
-
-        MoveFileToRecycleBin(file);
-        this.filesCounter++;
-    }
-
-    /// <summary>
-    /// Evaluates the result.
+    /// Evaluates the result. An exception of the worker arrives here as well, which is why the message boxes of a
+    /// scan are all shown from this method: it runs on the UI thread, the scan itself doesn't.
     /// </summary>
     /// <param name="sender">The sender.</param>
     /// <param name="e">The event args.</param>
     private void EvaluateResult(object sender, RunWorkerCompletedEventArgs e)
     {
+        this.LockGui(false);
+
+        if (e.Error is not null)
+        {
+            this.ShowError(e.Error);
+            return;
+        }
+
         if (this.language is null)
         {
             throw new ArgumentNullException(nameof(this.language), "The language wasn't properly set.");
         }
 
-        var filesDeletedCaption = this.language.GetWord("FilesDeletedCaption");
-        var filesDeletedText = this.language.GetWord("FilesDeletedText");
-        MessageBox.Show(this.filesCounter + @" " + filesDeletedText, filesDeletedCaption, MessageBoxButtons.OK, MessageBoxIcon.Information);
-        this.LockGui(false);
+        if (e.Result is not DeletionResult result)
+        {
+            throw new InvalidOperationException("The background worker didn't return a result.");
+        }
+
+        var text = $"{result.DeletedFilesCount} {this.language.GetWord(LanguageKeys.FilesDeletedText)}";
+
+        if (result.SkippedDirectoriesCount > 0)
+        {
+            text += $"{Environment.NewLine}{result.SkippedDirectoriesCount} {this.language.GetWord(LanguageKeys.DirectoriesSkippedText)}";
+        }
+
+        MessageBox.Show(text, this.language.GetWord(LanguageKeys.FilesDeletedCaption), MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    /// <summary>
+    /// Shows an exception to the user.
+    /// </summary>
+    /// <param name="ex">The exception.</param>
+    private void ShowError(Exception ex)
+    {
+        var text = $"{ex.Message}{Environment.NewLine}{Environment.NewLine}{ex.StackTrace}";
+        MessageBox.Show(text, this.language?.GetWord(LanguageKeys.ErrorCaption), MessageBoxButtons.OK, MessageBoxIcon.Error);
     }
 
     /// <summary>
@@ -253,17 +191,8 @@ public partial class Main : Form
             return;
         }
 
-        this.ResetCounter();
         this.LockGui(true);
         this.worker.RunWorkerAsync();
-    }
-
-    /// <summary>
-    /// Resets the counter.
-    /// </summary>
-    private void ResetCounter()
-    {
-        this.filesCounter = 0;
     }
 
     /// <summary>
@@ -282,8 +211,8 @@ public partial class Main : Form
             throw new ArgumentNullException(nameof(this.language), "The language wasn't properly set.");
         }
 
-        var noFolderSelectedCaption = this.language.GetWord("NoFolderSelectedCaption");
-        var noFolderSelectedText = this.language.GetWord("NoFolderSelectedText");
+        var noFolderSelectedCaption = this.language.GetWord(LanguageKeys.NoFolderCaption);
+        var noFolderSelectedText = this.language.GetWord(LanguageKeys.NoFolderText);
         MessageBox.Show(noFolderSelectedText, noFolderSelectedCaption, MessageBoxButtons.OK, MessageBoxIcon.Error);
         return false;
     }
@@ -327,7 +256,7 @@ public partial class Main : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message + ex.StackTrace, ex.Message, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            this.ShowError(ex);
         }
     }
 }

@@ -52,9 +52,10 @@ Layout inside `src/WindowsUnixFileDeleter.Tests`:
   reading the XML and once through the `LanguageManager` of the library.
 - `GlobalUsings.cs`: all usings of the test project.
 
-`Setup` holds the installer: `WindowsUnixFileDeleter-Setup.iss` (Inno Setup 6),
-`build-setup-files.bat` (cleans `bin` and `obj`, publishes self contained, deletes the `*.pdb`) and
-the built `WindowsUnixFileDeleter-Setup.exe`, which is tracked in git.
+`Setup` holds the two files the installer is built from: `WindowsUnixFileDeleter-Setup.iss` (Inno
+Setup 6) and `build-setup-files.bat` (cleans `bin` and `obj`, publishes self contained, deletes the
+`*.pdb`). The built `WindowsUnixFileDeleter-Setup.exe` lands in the same folder but is untracked,
+it belongs to the GitHub release of its tag.
 
 Repository root: `README.md` (the only user documentation, badges and the two screenshots),
 `Changelog.md`, `License.txt` (MIT), `Screenshot_DE.PNG`, `Screenshot_EN.PNG`, `.gitattributes` and
@@ -164,10 +165,12 @@ Do not silently "clean up" these, they are existing behaviour:
   BOM because Inno Setup 6 falls back to the system code page for a file without one, which turns
   `Hämmer Electronics` into `HÃ¤mmer Electronics` in the installer as soon as the file is saved as
   UTF-8 somewhere else. Up to version 1.0.7.0 the file was Windows-1252.
-- **The tracked setup executable.** `.gitignore` contains `*.exe`, so
-  `Setup/WindowsUnixFileDeleter-Setup.exe` was added with `git add -f` and needs `-f` again for
-  every update. `git check-ignore` stays quiet about it because the file is tracked, only
-  `git check-ignore --no-index` shows the rule.
+- **The installer is a release asset, not a file in the repository.** `Setup/`
+  `WindowsUnixFileDeleter-Setup.exe` was tracked with `git add -f` until version 1.0.8.0, against
+  the `*.exe` rule of the `.gitignore`. It is untracked since then and hangs on the git tag as the
+  asset of the GitHub release instead, because a self contained installer adds 35 MB to the history
+  per release. Never bring it back with `git add -f`. The versions up to 1.0.8 are still in the
+  history, so the repository does not get smaller by this, it only stops growing.
 - **`Main.Designer.cs` breaks the conventions on purpose.** It uses a block scoped namespace, no
   file header and German doc comments. It is designer generated, the compiler treats `*.Designer.cs`
   as generated code and does not apply the editorconfig severities to it. Do not reformat it by
@@ -193,10 +196,27 @@ Do not silently "clean up" these, they are existing behaviour:
    `Setup/WindowsUnixFileDeleter-Setup.iss` with `ISCC.exe`. The order matters, GitVersion reads the
    tag, so publishing before the tag burns a prerelease version like `1.0.9-1+Branch...` into the
    shipped executable.
-7. `git add -f Setup/WindowsUnixFileDeleter-Setup.exe` and commit it.
-8. Push the commits and the tag.
+7. Push the commits and the tag.
+8. Attach the installer to the tag as the asset of a GitHub release. It is **not** committed, the
+   `*.exe` rule of the `.gitignore` covers it.
 
 The version in the `Changelog.md` has four parts (`1.0.8.0`), the tag has three (`1.0.8`).
+
+There is no `gh` on this machine. The release is created over the REST API with the token that
+`git push` uses anyway, which sits in the Windows Credential Manager and never belongs into a file:
+
+```powershell
+$c = "protocol=https`nhost=github.com`n`n" | git credential fill
+$tok = ($c | Select-String '^password=').ToString().Split('=',2)[1]
+$h = @{ Authorization = "Bearer $tok"; Accept = 'application/vnd.github+json'; 'User-Agent' = 'release' }
+$body = @{ tag_name = '1.0.9'; name = '1.0.9'; body = 'The changelog entry.' } | ConvertTo-Json
+$rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/SeppPenner/WindowsUnixFileDeleter/releases' -Headers $h -Method Post -Body $body -ContentType 'application/json'
+$url = "https://uploads.github.com/repos/SeppPenner/WindowsUnixFileDeleter/releases/$($rel.id)/assets?name=WindowsUnixFileDeleter-Setup.exe"
+Invoke-RestMethod -Uri $url -Headers $h -Method Post -InFile 'Setup\WindowsUnixFileDeleter-Setup.exe' -ContentType 'application/octet-stream'
+```
+
+The tag has to be pushed before the release is created, GitHub resolves `tag_name` against the
+remote.
 
 The publish is self contained for `win-x64` since version 1.0.8.0, so the installer carries the
 runtime: roughly 275 files and 119 MB of publish output turn into an installer of about 35 MB. The
